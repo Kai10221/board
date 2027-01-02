@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Board</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';connect-src 'self';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src data:;base-uri 'none';form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<style id="gate-css">
+:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#15181a;color:#f4f3ee;font:16px/1.6 system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+form{width:min(320px,calc(100vw - 48px))}label{display:block;font-weight:700;margin-bottom:8px}
+input[type=password]{box-sizing:border-box;width:100%;min-height:48px;padding:8px 12px;font:inherit;color:inherit;background:#22272a;border:1px solid #59626a;border-radius:10px}
+.k{display:flex;gap:8px;align-items:center;font-weight:400;margin:12px 0}.k input{width:20px;height:20px}
+button{width:100%;min-height:48px;font:inherit;font-weight:700;border:0;border-radius:10px;background:#f4f3ee;color:#15181a}button:disabled{opacity:.6}
+p{min-height:1.6em;color:#ffd23f}
+</style>
+</head>
+<body>
+<form id="gate" hidden><label for="pw">密碼</label><input id="pw" type="password" autocomplete="current-password" required>
+<label class="k"><input id="keep" type="checkbox" checked>在這支手機記住</label><button>打開</button><p id="msg" role="alert"></p></form>
+<script>
+(()=>{'use strict';
+const ROUNDS=600000,$=i=>document.getElementById(i),DB='board-key';
+// 只存不能匯出的金鑰，不存密碼
+const db=(mode,f)=>new Promise((ok,no)=>{const o=indexedDB.open(DB,1);o.onupgradeneeded=()=>o.result.createObjectStore('k');o.onerror=()=>no(o.error);o.onsuccess=()=>{const t=o.result.transaction('k',mode),r=f(t.objectStore('k'));t.oncomplete=()=>{ok(r.result);o.result.close()};t.onerror=()=>no(t.error)}});
+const saved=()=>db('readonly',s=>s.get('key')).catch(()=>null),save=k=>db('readwrite',s=>s.put(k,'key')).catch(()=>{}),forget=()=>db('readwrite',s=>s.delete('key')).catch(()=>{});
+const derive=async(pw,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:ROUNDS},await crypto.subtle.importKey('raw',new TextEncoder().encode(pw.normalize('NFKC').trim()),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['decrypt']);
+const load=async()=>{const r=await fetch('data.bin',{cache:'no-store'});if(!r.ok)throw Error('還沒有資料，請晚一點再試。');return new Uint8Array(await r.arrayBuffer())};
+const open=async(b,key)=>{const z=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(16,28),additionalData:b.slice(0,16)},key,b.slice(28));
+  return JSON.parse(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).text())};
+function start(x){
+  const css=document.createElement('style');css.textContent=x.css;$('gate-css').replaceWith(css);document.title=x.title;
+  document.body.innerHTML=x.body;document.body.dataset.sport='epl';window.BOARD={data:x.data,guide:x.guide,forget:async()=>{await forget();location.reload()}};
+  for(const t of x.js){const s=document.createElement('script');s.textContent=t;document.body.append(s)}}
+const ask=t=>{$('gate').hidden=false;$('msg').textContent=t||'';$('pw').focus()};
+(async()=>{
+  if(!window.DecompressionStream||!window.crypto?.subtle)return ask('這個瀏覽器太舊，請更新手機系統或改用 Chrome。');
+  let blob;try{blob=await load()}catch(e){return ask(navigator.onLine?e.message:'沒有網路，連上後再打開。')}
+  const k=await saved();if(k){const x=await open(blob,k).catch(()=>null);if(x)return start(x);await forget()}
+  ask();
+  $('gate').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;$('msg').textContent='正在打開…';
+    try{const key=await derive($('pw').value,blob.slice(0,16));let x;try{x=await open(blob,key)}catch(_){throw Error('密碼不對，請再試一次。')}if($('keep').checked)await save(key);start(x)}
+    catch(_){b.disabled=false;$('msg').textContent=_.message}}
+})()})();
+</script>
+</body>
+</html>
